@@ -68,7 +68,7 @@ namespace EasyMockLib.MatchingPolicies
                 {
                     foundInStaticLookup = true;
                     var mocks = _staticMockNodeLookup[urlLowerPath]
-                        .Where(m => m.ServiceType == serviceType && m.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase));
+                        .Where(m => m.ServiceType == serviceType && m.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase) && m.IsEnabled);
                     {
                         if (serviceType == ServiceType.REST)
                         {
@@ -90,7 +90,7 @@ namespace EasyMockLib.MatchingPolicies
                         if (IsDynamicUrlMatch(dynamicUrl, urlLowerPath))
                         {
                             var mocks = _dynamicMockNodeLookup[dynamicUrl]
-                                .Where(m => m.ServiceType == serviceType && m.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase));
+                                .Where(m => m.ServiceType == serviceType && m.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase) && m.IsEnabled);
                             {
                                 if (serviceType == ServiceType.REST)
                                 {
@@ -178,6 +178,10 @@ namespace EasyMockLib.MatchingPolicies
             }
             foreach (var mockNode in mockFileNode.Nodes)
             {
+                if (mockNode == null || !mockNode.IsEnabled)
+                {
+                    continue;
+                }
                 var urlLower = mockNode.Url.ToLower();
                 var urlLowerPath = urlLower.IndexOf('?') > -1 ? urlLower.Substring(0, urlLower.IndexOf("?")) : urlLower;
                 if (urlLowerPath.Contains("(*)", StringComparison.OrdinalIgnoreCase))

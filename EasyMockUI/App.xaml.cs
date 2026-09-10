@@ -21,7 +21,7 @@ namespace EasyMock.UI
             services.AddTransient<IFileDialogService, FileDialogService>();
             services.AddTransient<MockNodeEditorWindow>();
             services.AddTransient<NewMockFileWindow>();
-            services.AddTransient<ReplayInQAWindow>();
+            services.AddTransient<PropertyManagerWindow>();
             services.AddTransient<IWindowService, WindowService>();
 
             ServiceProvider = services.BuildServiceProvider();

@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Net;
 using System.Windows;
+using System.Xml.Linq;
 
 namespace EasyMock.UI
 {
@@ -15,6 +16,30 @@ namespace EasyMock.UI
     }
     public class MockTreeNode : INotifyPropertyChanged
     {
+        /// <summary>
+        /// HTTP methods that can carry a request body, and therefore support the
+        /// "Manage Properties" matching-property checklist.
+        /// </summary>
+        public static readonly HashSet<string> BodyBearingHttpMethods = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "POST", "PUT", "PATCH", "DELETE"
+        };
+
+        /// <summary>
+        /// Whether the "Manage Properties" matching checklist applies to this mock node -
+        /// REST requests only if the HTTP method carries a body, SOAP requests always
+        /// (every SOAP operation has a soap:Body payload).
+        /// </summary>
+        public static bool SupportsManageProperties(MockNode mockNode)
+        {
+            return mockNode.ServiceType switch
+            {
+                ServiceType.REST => BodyBearingHttpMethods.Contains(mockNode.MethodName),
+                ServiceType.SOAP => true,
+                _ => false
+            };
+        }
+
         public ObservableCollection<MockTreeNode> Children { get; set; } = [];
         public MockTreeNode? Parent { get; set; }
         public object? Tag { get; set; }
@@ -80,7 +105,19 @@ namespace EasyMock.UI
         {
             get
             {
-                return NodeType == NodeTypes.MockFile ? Visibility.Visible: Visibility.Collapsed;
+                return NodeType == NodeTypes.MockFile ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        public Visibility ManagePropertiesMenuItemVisibility
+        {
+            get
+            {
+                if (NodeType == NodeTypes.MockItem && Tag is MockNode mockNode)
+                {
+                    return SupportsManageProperties(mockNode) ? Visibility.Visible : Visibility.Collapsed;
+                }
+                return Visibility.Collapsed;
             }
         }
 
@@ -131,6 +168,30 @@ namespace EasyMock.UI
                     _isDirty = value;
                     OnPropertyChanged(nameof(IsDirty));
                     OnPropertyChanged(nameof(SaveMenuItemVisibility));
+                }
+            }
+        }
+
+        public bool IsEnabled
+        {
+            get
+            {
+                if (Tag is MockNode mockNode && mockNode != null)
+                {
+                    return mockNode.IsEnabled;
+                }
+                return true;
+            }
+            set
+            {
+                if (Tag is MockNode mockNode && mockNode != null)
+                {
+                    if (mockNode.IsEnabled != value)
+                    {
+                        mockNode.IsEnabled = value;
+                        IsDirty = true;
+                        OnPropertyChanged(nameof(IsEnabled));
+                    }
                 }
             }
         }
@@ -198,6 +259,10 @@ namespace EasyMock.UI
                 if (propertyName == nameof(MockNode.Url) || propertyName == nameof(MockNode.MethodName))
                 {
                     OnPropertyChanged(nameof(Header));
+                }
+                if (propertyName == nameof(MockNode.MethodName))
+                {
+                    OnPropertyChanged(nameof(ManagePropertiesMenuItemVisibility));
                 }
                 if (propertyName == nameof(Response.StatusCode))
                 {

@@ -1,11 +1,13 @@
 ﻿using EasyMockLib;
 using EasyMockLib.MatchingPolicies;
 using EasyMockLib.Models;
+using Microsoft.Extensions.Configuration;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Text;
 using System.Windows;
@@ -55,6 +57,7 @@ namespace EasyMock.UI
         public ICommand ResponseBodyMouseLeaveCommand { get; }
         public ICommand ResponseBodyDoubleClickCommand { get; }
         public ICommand ReplayInQACommand { get; }
+        public ICommand CopyRequestResponsePairCommand { get; }
         public ICommand SaveLogCommand { get; }
         public ICommand? AddMockNodeCommand { get; }
         public ICommand? EditMockNodeCommand { get; }
@@ -63,6 +66,7 @@ namespace EasyMock.UI
         public ICommand? RefreshMockNodeCommand { get; }
         public ICommand? RemoveMockNodeCommand { get; }
         public ICommand? SaveMockNodeCommand { get; }
+        public ICommand? ManagePropertiesCommand { get; }
 
         private bool _isServiceRunning;
         public bool IsServiceRunning
@@ -76,8 +80,8 @@ namespace EasyMock.UI
         }
 
         private bool _isBusy = false;
-        public bool IsBusy 
-        { 
+        public bool IsBusy
+        {
             get { return _isBusy; }
             set
             {
@@ -145,7 +149,7 @@ namespace EasyMock.UI
             ResponseBodyMouseEnterCommand = new RelayCommand<RequestResponsePair>(OnResponseBodyMouseEnter);
             ResponseBodyMouseLeaveCommand = new RelayCommand<RequestResponsePair>(OnResponseBodyMouseLeave);
             ResponseBodyDoubleClickCommand = new RelayCommand<RequestResponsePair>(OnResponseBodyDoubleClick);
-            ReplayInQACommand = new RelayCommand<RequestResponsePair>(OnReplayInQA);
+            CopyRequestResponsePairCommand = new RelayCommand<RequestResponsePair>(OnCopyRequestResponsePair);
             AddMockNodeCommand = new RelayCommand<MockTreeNode?>(OnAddMockNodeAction);
             EditMockNodeCommand = new RelayCommand<MockTreeNode?>(OnEditMockNodeAction);
             CopyMockNodeCommand = new RelayCommand<MockTreeNode?>(OnCopyMockNodeAction);
@@ -153,6 +157,8 @@ namespace EasyMock.UI
             RefreshMockNodeCommand = new RelayCommand<MockTreeNode?>(OnRefreshMockNodeAction);
             RemoveMockNodeCommand = new RelayCommand<MockTreeNode?>(OnRemoveMockNodeAction);
             SaveMockNodeCommand = new RelayCommand<MockTreeNode?>(OnSaveMockNodeAction);
+            ManagePropertiesCommand = new RelayCommand<MockTreeNode?>(OnManagePropertiesAction,
+                node => node?.Tag is MockNode mockNode && MockTreeNode.SupportsManageProperties(mockNode));
             TreeNodeDoubleClickCommand = new RelayCommand<MockTreeNode?>(OnTreeViewItemDoubleClick);
             TreeNodeRightClickCommand = new RelayCommand<MockTreeNode?>(OnTreeNodeRightClickCommand);
             if (_startupErrors.Count > 0)
@@ -198,7 +204,7 @@ namespace EasyMock.UI
 
         private string AssignBindingPort()
         {
-            var bindingPortNumber = App.Config["BindingPort"]??string.Empty;
+            var bindingPortNumber = App.Config["BindingPort"] ?? string.Empty;
             if (string.IsNullOrEmpty(bindingPortNumber))
             {
                 _startupErrors.Add("BindingPort is not configured properly in appsettings.json.");
@@ -208,9 +214,10 @@ namespace EasyMock.UI
 
         private Dictionary<string, Dictionary<string, List<string>>> LoadMatchingConfig(string configFile)
         {
-            if (File.Exists(configFile))
+            var configPath = ResolveMatchingConfigPath(configFile);
+            if (File.Exists(configPath))
             {
-                var matchConfig = JsonConvert.DeserializeObject<Dictionary<string, Dictionary<string, List<string>>>>(File.ReadAllText(configFile)) ?? [];
+                var matchConfig = JsonConvert.DeserializeObject<Dictionary<string, Dictionary<string, List<string>>>>(File.ReadAllText(configPath)) ?? [];
                 var caseInsensitiveMatchConfig = new Dictionary<string, Dictionary<string, List<string>>>(StringComparer.OrdinalIgnoreCase);
                 foreach (var key in matchConfig.Keys)
                 {
@@ -226,6 +233,11 @@ namespace EasyMock.UI
             {
                 return [];
             }
+        }
+
+        private static string ResolveMatchingConfigPath(string configFile)
+        {
+            return Path.IsPathRooted(configFile) ? configFile : Path.Combine(AppContext.BaseDirectory, configFile);
         }
 
         private void SyncMockLookup()
@@ -287,21 +299,35 @@ namespace EasyMock.UI
             IsBusy = true;
             var mockTreeNode = await Task.Run(() =>
             {
-                var mockTreeNode = new MockTreeNode(new DevLogParser().Parse(filePath), NodeTypes.LogFile);
-                foreach (var node in mockTreeNode.Children)
+                try
                 {
-                    var mock = node.Tag as MockNode;
-                    if (!_mockRepository.IsMockExist(mock.Url, mock.MethodName))
+                    var mockTreeNode = new MockTreeNode(new DevLogParser(AppendOutput).Parse(filePath), NodeTypes.LogFile);
+                    foreach (var node in mockTreeNode.Children)
                     {
-                        node.IsNew = true;
+                        var mock = node.Tag as MockNode;
+                        if (!_mockRepository.IsMockExist(mock.Url, mock.MethodName))
+                        {
+                            node.IsNew = true;
+                        }
                     }
+                    return mockTreeNode;
                 }
-                return mockTreeNode;
+                catch (Exception ex)
+                {
+                    AppendOutput("Parsing error: " + ex.Message);
+                    return null;
+                }
             });
-            RootNodes.Insert(0, mockTreeNode);
+            if (mockTreeNode != null)
+            {
+                RootNodes.Insert(0, mockTreeNode);
+                SyncMockLookup();
+            }
+            else
+            {
+                MessageBox.Show("Parsing dev log failed. Please check the bottom log screen for details.");
+            }
             IsBusy = false;
-
-            SyncMockLookup();
         }
 
         private void NewMockFile(object? parameter)
@@ -451,8 +477,15 @@ namespace EasyMock.UI
             }
             if (File.Exists(mockFile) && !File.GetLastWriteTime(mockFile).Equals(File.GetLastWriteTime(configFile)))
             {
-                File.Copy(mockFile, configFile, true);
-                AppendOutput($"Replaced {configFile} with mock config.{Environment.NewLine}");
+                try
+                {
+                    File.Copy(mockFile, configFile, true);
+                    AppendOutput($"Replaced {configFile} with mock config.{Environment.NewLine}");
+                }
+                catch (Exception ex)
+                {
+                    AppendOutput($"Error replacing {configFile} with mock config: {ex.Message}{Environment.NewLine}");
+                }
             }
         }
 
@@ -461,7 +494,7 @@ namespace EasyMock.UI
             DateTime timestamp = DateTime.Now;
             using (var response = context.Response)
             {
-                (var mock, var method, var requestContent) = GetMock(context);
+                (var mock, var method, var requestContent) = GetMock(context);
                 var serviceType = context.Request.ContentType == null ? ServiceType.REST : context.Request.ContentType.StartsWith("text/xml") ? ServiceType.SOAP : ServiceType.REST;
                 try
                 {
@@ -553,8 +586,8 @@ namespace EasyMock.UI
                     AppendOutput("Sleeping for " + mock.Response?.Delay + " seconds...");
                     Thread.Sleep(mock.Response.Delay * 1000);
                 }
-                 SendResponseContent(mock.Response.ResponseBody.Content, mock.Response.StatusCode, context, response);
-            } 
+                SendResponseContent(mock.Response.ResponseBody.Content, mock.Response.StatusCode, context, response);
+            }
         }
 
         protected void OnPropertyChanged(string propertyName)
@@ -570,7 +603,7 @@ namespace EasyMock.UI
         }
 
         private void OnTreeViewItemDoubleClick(MockTreeNode? node)
-        {            
+        {
             if (node != null && node.NodeType == NodeTypes.MockItem)
             {
                 OnEditMockNodeAction(node);
@@ -593,7 +626,7 @@ namespace EasyMock.UI
                 }
                 MessageBox.Show($"Mocks saved to {mockFileNode.MockFile}.", "Saved", MessageBoxButton.OK);
             }
-            foreach(var child in node.Children)
+            foreach (var child in node.Children)
             {
                 child.IsDirty = false;
             }
@@ -615,6 +648,7 @@ namespace EasyMock.UI
                             MethodName = viewModel.MethodName.Trim(),
                             Url = viewModel.Url.Trim(),
                             Description = viewModel.Description,
+                            IsEnabled = true,
                             Request = new Request
                             {
                                 RequestBody = new Body
@@ -697,6 +731,7 @@ namespace EasyMock.UI
                     RequestBody = mockNode.Request?.RequestBody.Content,
                     ResponseBody = mockNode.Response.ResponseBody.Content,
                     ResponseDelay = mockNode.Response.Delay.ToString(),
+                    IsEnabled = mockNode.IsEnabled,
                     Description = mockNode.Description
                 };
                 viewModel.SelectedStatusCodeOption = viewModel.StatusCodeOptions.FirstOrDefault(o => o.Code == (int)mockNode.Response.StatusCode);
@@ -734,6 +769,11 @@ namespace EasyMock.UI
                             node.OnMockNodePropertyChanged(this, nameof(Response.StatusCode));
                         }
                         mockNode.Description = viewModel.Description;
+                        if (mockNode.IsEnabled != viewModel.IsEnabled)
+                        {
+                            mockNode.IsEnabled = viewModel.IsEnabled;
+                            node.OnMockNodePropertyChanged(this, nameof(MockNode.IsEnabled));
+                        }
                         if (!string.IsNullOrEmpty(mockNode.Description))
                         {
                             node.OnMockNodePropertyChanged(this, nameof(MockTreeNode.ToolTip));
@@ -815,6 +855,67 @@ namespace EasyMock.UI
             }
         }
 
+        private void OnManagePropertiesAction(MockTreeNode? node)
+        {
+            if (node == null || node.Tag is not MockNode mockNode) return;
+
+            if (string.IsNullOrWhiteSpace(mockNode.Request?.RequestBody?.Content))
+            {
+                MessageBox.Show("This request does not have a body to manage properties for.", "No Properties", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var isSoap = mockNode.ServiceType == ServiceType.SOAP;
+            var matchConfig = isSoap ? _soapMatchConfig : _restMatchConfig;
+            var configFile = isSoap ? SoapServiceMatchingConfigFile : RestServiceMatchingConfigFile;
+
+            List<string> existingPaths = [];
+            if (matchConfig.TryGetValue(mockNode.Url, out var existingMethods) &&
+                existingMethods.TryGetValue(mockNode.MethodName, out var savedPaths))
+            {
+                existingPaths = savedPaths;
+            }
+
+            var viewModel = new PropertyManagerViewModel(mockNode, existingPaths);
+            if (!viewModel.HasProperties)
+            {
+                MessageBox.Show(isSoap
+                        ? "The SOAP request body doesn't contain a recognizable <soap:Body> payload, so there are no properties to manage."
+                        : "The request body is not a JSON object, so there are no properties to manage.",
+                    "No Properties", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            if (_windowService.OpenPropertyManagerWindow(ref viewModel))
+            {
+                if (!matchConfig.TryGetValue(mockNode.Url, out var methods))
+                {
+                    methods = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+                    matchConfig[mockNode.Url] = methods;
+                }
+                methods[mockNode.MethodName] = viewModel.SelectedPaths;
+
+                SaveMatchingConfig(configFile, matchConfig);
+                SyncMockLookup();
+
+                MessageBox.Show("Matching properties updated.", "Saved", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+        }
+
+        private void SaveMatchingConfig(string configFile, Dictionary<string, Dictionary<string, List<string>>> config)
+        {
+            var configPath = ResolveMatchingConfigPath(configFile);
+            try
+            {
+                var json = JsonConvert.SerializeObject(config, Formatting.Indented);
+                File.WriteAllText(configPath, json);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Failed to save '{configPath}':\n{ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
         private void OnSaveMockNodeAction(MockTreeNode? node)
         {
             if (node != null)
@@ -868,9 +969,9 @@ namespace EasyMock.UI
             }
             pair.CanReplayInQA = serviceType == ServiceType.REST && !string.IsNullOrEmpty(_qaHost) && !string.IsNullOrEmpty(_qaCredential);
             _windowService.DispatcherInvoke(() =>
-                {
-                    RequestResponsePairs.Add(pair);
-                });
+            {
+                RequestResponsePairs.Add(pair);
+            });
 
             OnPropertyChanged(nameof(RequestResponsePairs));
         }
@@ -898,37 +999,50 @@ namespace EasyMock.UI
             {
                 try
                 {
-
-
                     DedentRequestResponse(mockNode);
 
-                    if (mockNode.Request?.RequestBody?.Content != null)
+                    if (!string.IsNullOrWhiteSpace(mockNode.Request?.RequestBody?.Content))
                     {
                         var content = mockNode.Request.RequestBody.Content.Trim();
                         if (mockNode.ServiceType == ServiceType.REST)
                         {
-                            try { mockNode.Request.RequestBody.ContentObject = JToken.Parse(content); }
-                            catch { mockNode.Request.RequestBody.ContentObject = null; }
+                            if (!mockNode.MethodName.Equals("GET", StringComparison.OrdinalIgnoreCase))
+                            {
+                                try { mockNode.Request.RequestBody.ContentObject = JToken.Parse(content); }
+                                catch (Exception ex)
+                                {
+                                    AppendOutput($"Cannot parse REST JSON request content: {content}: {ex.Message}");
+                                }
+                            }
                         }
                         else if (mockNode.ServiceType == ServiceType.SOAP)
                         {
                             try { mockNode.Request.RequestBody.ContentObject = XElement.Parse(content); }
-                            catch { mockNode.Request.RequestBody.ContentObject = null; }
+                            catch (Exception ex)
+                            {
+                                AppendOutput($"Cannot parse SOAP XML request content: {content}: {ex.Message}");
+                            }
                         }
                     }
 
-                    if (mockNode.Response?.ResponseBody?.Content != null)
+                    if (!string.IsNullOrWhiteSpace(mockNode.Response?.ResponseBody?.Content))
                     {
                         var content = mockNode.Response.ResponseBody.Content.Trim();
                         if (mockNode.ServiceType == ServiceType.REST)
                         {
                             try { mockNode.Response.ResponseBody.ContentObject = JToken.Parse(content); }
-                            catch { mockNode.Response.ResponseBody.ContentObject = null; }
+                            catch (Exception ex)
+                            {
+                                AppendOutput($"Cannot parse REST JSON request content: {content}: {ex.Message}");
+                            }
                         }
                         else if (mockNode.ServiceType == ServiceType.SOAP)
                         {
                             try { mockNode.Response.ResponseBody.ContentObject = XElement.Parse(content); }
-                            catch { mockNode.Response.ResponseBody.ContentObject = null; }
+                            catch (Exception ex)
+                            {
+                                AppendOutput($"Cannot parse SOAP XML request content: {content}: {ex.Message}");
+                            }
                         }
                     }
                 }
@@ -987,11 +1101,27 @@ namespace EasyMock.UI
             }
         }
 
-        private void OnReplayInQA(RequestResponsePair? pair)
+        private void OnCopyRequestResponsePair(RequestResponsePair? pair)
         {
             if (pair == null) return;
-            ReplayInQAViewModel viewModel = new ReplayInQAViewModel(pair, _qaHost, _qaCredential);
-            _windowService.OpenReplayInQAWindow(viewModel);
+            MockNode node = new MockNode()
+            {
+                Request = new Request(),
+                Response = new Response(),
+                Url = pair.Url,
+                MethodName = pair.Method,
+                ServiceType = pair.ServiceType
+            };
+            if (pair.RequestBody != null)
+            {
+                node.Request.RequestBody.Content = pair.RequestBody;
+            }
+            if (pair.ResponseBody != null)
+            {
+                node.Response.ResponseBody.Content = pair.ResponseBody;
+            }
+            node.Response.StatusCode = pair.StatusCode;
+            _copiedNode = node;
         }
 
         private MockTreeNode? FindTreeNode(MockNode? node)
@@ -999,7 +1129,7 @@ namespace EasyMock.UI
             if (node == null) return null;
             foreach (var root in RootNodes)
             {
-                foreach(var child in root.Children)
+                foreach (var child in root.Children)
                 {
                     if (child.Tag == node)
                         return child;

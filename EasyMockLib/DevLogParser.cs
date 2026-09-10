@@ -4,39 +4,37 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using EasyMockLib.Models;
 using Newtonsoft.Json.Linq;
-
 namespace EasyMockLib
 {
     public class DevLogParser
     {
-        private const string DevSoapRequestPattern  = "^Request:\\s*(http\\S+)$";
+        private const string DevSoapRequestPattern = "^Request:\\s*(http\\S+)$";
         private const string DevSoapResponsePattern = "^Response:\\s*(http\\S+)$";
-
-        private const string DevRestRequestPattern0  = "^(\\w+)\\s+(http\\S+)\\s+Request$";
+        private const string DevRestRequestPattern0 = "^(\\w+)\\s+(http\\S+)\\s+Request$";
         private const string DevRestResponsePattern0 = "^(\\w+)\\s+(http\\S+)\\s+Response$";
-
-        private const string DevRestRequestPattern1  = "^.*DevListener\\s+(\\w+)\\s+(http\\S+)\\s+Request$";
+        private const string DevRestRequestPattern1 = "^.*DevListener\\s+(\\w+)\\s+(http\\S+)\\s+Request$";
         private const string DevRestResponsePattern1 = "^.*DevListener\\s+(\\w+)\\s+(http\\S+)\\s+Response$";
-
-        private const string DevRestRequestPattern2  = "^.*MessageHandler\\s+(\\w+)\\s+(http\\S+)\\s+Request$";
+        private const string DevRestRequestPattern2 = "^.*MessageHandler\\s+(\\w+)\\s+(http\\S+)\\s+Request$";
         private const string DevRestResponsePattern2 = "^.*MessageHandler\\s+(\\w+)\\s+(http\\S+)\\s+Response$";
-
         private const string SoapEnvSingleLineStartPattern = "^<[a-zA-Z-]+:Envelope\\s+[^>]+>.*</[a-zA-Z-]+:Envelope>$";
         private const string SoapEnvStartPattern = "^<[a-zA-Z-]+:Envelope\\s+[^>]+>";
         private const string SoapEnvEndPattern = "</[a-zA-Z-]+:Envelope>$";
-        private const string RestRequestBodyPattern = "^RequestBody:\\s+(.*)$";
-        private const string RestResponseBodyPattern = "^ResponseBody:\\s+(.*)$";
+        private const string RestRequestBodyPattern = "^RequestBody:\\s*(.*)$";
+        private const string RestResponseBodyPattern = "^ResponseBody:\\s*(.*)$";
         private readonly XNamespace soap = "http://schemas.xmlsoap.org/soap/envelope/";
 
         private int lineNumber = 0;
-
+        private Action<string> _log;
+        public DevLogParser(Action<string> log)
+        {
+            _log = log;
+        }
         public MockFileNode Parse(string filePath)
         {
             MockFileNode root = new MockFileNode(filePath);
             lineNumber = 0;
             List<MockNode> pendingNodes = new List<MockNode>();
-            Console.WriteLine($"Processing file {filePath}");
-
+            _log($"Processing file {filePath}" + Environment.NewLine);
             using (StreamReader reader = new StreamReader(filePath))
             {
                 string line;
@@ -45,12 +43,14 @@ namespace EasyMockLib
                     Match m = Regex.Match(line, DevSoapRequestPattern);
                     if (m.Success)
                     {
+                        _log($"Found SOAP request pattern: ^Request:\\s*(http\\S+)$ on line {lineNumber}" + Environment.NewLine);
                         pendingNodes.Add(ProcessSoapRequest(reader, m, line));
                         continue;
                     }
                     m = Regex.Match(line, DevSoapResponsePattern);
                     if (m.Success && pendingNodes.Count > 0)
                     {
+                        _log($"Found SOAP response pattern: ^Response:\\s*(http\\S+)$ on line {lineNumber}" + Environment.NewLine);
                         ProcessSoapResponse(reader, m, pendingNodes, line);
                         continue;
                     }
@@ -65,6 +65,7 @@ namespace EasyMockLib
                     if (m.Success)
                     {
                         // Found a REST response
+                        _log($"Found REST response pattern: ^Response:\\s*(http\\S+)$ on line {lineNumber}" + Environment.NewLine);
                         ProcessRestResponse(reader, m, pendingNodes);
                         continue;
                     }
@@ -89,36 +90,41 @@ namespace EasyMockLib
             Match m = Regex.Match(line, DevRestRequestPattern0);
             if (m.Success)
             {
+                _log($"Found REST request pattern: ^(\\w+)\\s+(http\\S+)\\s+Request$ on line {lineNumber}" + Environment.NewLine);
                 return m;
             }
             m = Regex.Match(line, DevRestRequestPattern1);
             if (m.Success)
             {
+                _log($"Found REST request pattern: ^.*DevListener\\s+(\\w+)\\s+(http\\S+)\\s+Request$ on line {lineNumber}" + Environment.NewLine);
                 return m;
             }
             m = Regex.Match(line, DevRestRequestPattern2);
             if (m.Success)
             {
+                _log($"Found REST request pattern: ^.*MessageHandler\\s+(\\w+)\\s+(http\\S+)\\s+Request$ on line {lineNumber}" + Environment.NewLine);
                 return m;
             }
             return m;
         }
-
         private Match FindRestResponse(string line)
         {
             Match m = Regex.Match(line, DevRestResponsePattern0);
             if (m.Success)
             {
+                _log($"Found REST response pattern: ^(\\w+)\\s+(http\\S+)\\s+Response$ on line {lineNumber}" + Environment.NewLine);
                 return m;
             }
             m = Regex.Match(line, DevRestResponsePattern1);
             if (m.Success)
             {
+                _log($"Found REST response pattern: ^.*DevListener\\s+(\\w+)\\s+(http\\S+)\\s+Response$ on line {lineNumber}" + Environment.NewLine);
                 return m;
             }
             m = Regex.Match(line, DevRestResponsePattern2);
             if (m.Success)
             {
+                _log($"Found REST response pattern: ^.*MessageHandler\\s+(\\w+)\\s+(http\\S+)\\s+Response$ on line {lineNumber}" + Environment.NewLine);
                 return m;
             }
             return m;

@@ -5,7 +5,7 @@
         xmlns:mah="http://metro.mahapps.com/winfx/xaml/controls"
         xmlns:local="clr-namespace:EasyMock.UI" xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         Name="MainWindowUI"
-        Title="Easy Mock v1.2.7" Height="800" Width="1200">
+        Title="Easy Mock v1.2.14" Height="800" Width="1200">
     <i:Interaction.Triggers>
         <i:EventTrigger EventName="Closing">
             <i:InvokeCommandAction Command="{Binding WindowCloseCommand}" PassEventArgsToCommand="True" />
@@ -29,6 +29,10 @@
             <MenuItem Header="Edit" 
                       Command="{Binding DataContext.EditMockNodeCommand, RelativeSource={RelativeSource AncestorType=Window}}" 
                       Visibility="{Binding DataContext.MockNodeMenuItemVisibility, RelativeSource={RelativeSource AncestorType=TreeViewItem}}"
+                      CommandParameter="{Binding}"/>
+            <MenuItem Header="Matching Properties" 
+                      Command="{Binding DataContext.ManagePropertiesCommand, RelativeSource={RelativeSource AncestorType=Window}}" 
+                      Visibility="{Binding DataContext.ManagePropertiesMenuItemVisibility, RelativeSource={RelativeSource AncestorType=TreeViewItem}}"
                       CommandParameter="{Binding}"/>
             <MenuItem Header="Copy" 
                       Command="{Binding DataContext.CopyMockNodeCommand, RelativeSource={RelativeSource AncestorType=Window}}" 
@@ -123,6 +127,10 @@
                         <Setter Property="ContextMenu" Value="{StaticResource TreeViewItemContextMenu}"/>
                         <Setter Property="IsSelected" Value="{Binding IsSelected}"/>
                         <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsEnabled}" Value="false">
+                                <Setter Property="Foreground" Value="{DynamicResource MahApps.Brushes.Control.DisabledForeground}"/>
+                                <Setter Property="Opacity" Value="0.6"/>
+                            </DataTrigger>
                             <DataTrigger Binding="{Binding IsNew}" Value="True">
                                 <Setter Property="Foreground" Value="DarkGreen"/>
                                 <Setter Property="FontWeight" Value="Bold"/>
@@ -224,29 +232,31 @@
                                                  HorizontalAlignment="Stretch"
                                                  VerticalScrollBarVisibility="Auto"
                                                  HorizontalScrollBarVisibility="Auto">
-                                                <i:Interaction.Triggers>
-                                                    <i:EventTrigger EventName="MouseEnter">
-                                                        <i:InvokeCommandAction Command="{Binding DataContext.ResponseBodyMouseEnterCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                           CommandParameter="{Binding}" />
-                                                    </i:EventTrigger>
-                                                    <i:EventTrigger EventName="MouseLeave">
-                                                        <i:InvokeCommandAction Command="{Binding DataContext.ResponseBodyMouseLeaveCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                           CommandParameter="{Binding}" />
-                                                    </i:EventTrigger>
-                                                    <i:EventTrigger EventName="MouseDoubleClick">
-                                                        <i:InvokeCommandAction Command="{Binding DataContext.ResponseBodyDoubleClickCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                           CommandParameter="{Binding}" />
-                                                    </i:EventTrigger>
-                                                </i:Interaction.Triggers>
                                             </TextBox>
+                                            <i:Interaction.Triggers>
+                                                <i:EventTrigger EventName="MouseEnter">
+                                                    <i:InvokeCommandAction Command="{Binding DataContext.ResponseBodyMouseEnterCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                        CommandParameter="{Binding}" />
+                                                </i:EventTrigger>
+                                                <i:EventTrigger EventName="MouseLeave">
+                                                    <i:InvokeCommandAction Command="{Binding DataContext.ResponseBodyMouseLeaveCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                        CommandParameter="{Binding}" />
+                                                </i:EventTrigger>
+                                                <i:EventTrigger EventName="MouseDoubleClick">
+                                                    <i:InvokeCommandAction Command="{Binding DataContext.ResponseBodyDoubleClickCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                        CommandParameter="{Binding}" />
+                                                </i:EventTrigger>
+                                            </i:Interaction.Triggers>
                                         </Expander>
-                                        <Button Content="Replay in QA"
+                                        <DockPanel>
+                                            <Button Content="Copy"
+                                                ToolTip="Copy this request/response pair for pasting into left side tree view to create missing mocks."
                                                 Width="100"
-                                                Margin="0,0,0,10"
+                                                Margin="10,0,0,10"
                                                 HorizontalAlignment="Left"
-                                                Visibility="{Binding CanReplayInQA, Converter={StaticResource BoolToVis}}"
-                                                Command="{Binding DataContext.ReplayInQACommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                Command="{Binding DataContext.CopyRequestResponsePairCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                 CommandParameter="{Binding}"/>
+                                        </DockPanel>
                                     </StackPanel>
                                 </Expander>
                             </DataTemplate>

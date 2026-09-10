@@ -5,7 +5,7 @@ namespace EasyMock.UI
         bool ConfirmCloseWithUnsavedChanges();
         bool OpenMockNodeEditWindow(ref MockNodeEditorViewModel viewModel);
         bool OpenNewMockFileWindow(ref NewMockFileViewModel viewModel);
-        void OpenReplayInQAWindow(ReplayInQAViewModel viewModel);
+        bool OpenPropertyManagerWindow(ref PropertyManagerViewModel viewModel);
         void ChangeTheme(string theme);
         void DisplayStartupErrors(string message);
         void Shutdown();

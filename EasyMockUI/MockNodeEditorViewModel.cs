@@ -24,6 +24,7 @@ namespace EasyMock.UI
         public string ResponseDelay { get; set; }
         public StatusCodeOption SelectedStatusCodeOption { get; set; }
         public string? Description { get; set; }
+        public bool IsEnabled { get; set; }
 
         public ICommand OkCommand { get; }
 

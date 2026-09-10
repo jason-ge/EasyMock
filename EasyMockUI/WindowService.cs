@@ -28,23 +28,26 @@ namespace EasyMock.UI
 
         public bool OpenMockNodeEditWindow(ref MockNodeEditorViewModel viewModel)
         {
-            var window = _provider.GetRequiredService<MockNodeEditorWindow>();
-            window.DataContext = viewModel;
-            return window.ShowDialog() ?? false;
+            var dialog = _provider.GetRequiredService<MockNodeEditorWindow>();
+            dialog.DataContext = viewModel;
+            dialog.Owner = Application.Current.MainWindow;
+
+            return dialog.ShowDialog() ?? false;
         }
 
         public bool OpenNewMockFileWindow(ref NewMockFileViewModel viewModel)
         {
-            var window = _provider.GetRequiredService<NewMockFileWindow>();
-            window.DataContext = viewModel;
-            return window.ShowDialog() ?? false;
+            var dialog = _provider.GetRequiredService<NewMockFileWindow>();
+            dialog.DataContext = viewModel;
+            dialog.Owner = Application.Current.MainWindow;
+            return dialog.ShowDialog() ?? false;
         }
 
-        public void OpenReplayInQAWindow(ReplayInQAViewModel viewModel)
+        public bool OpenPropertyManagerWindow(ref PropertyManagerViewModel viewModel)
         {
-            var window = _provider.GetRequiredService<ReplayInQAWindow>();
+            var window = _provider.GetRequiredService<PropertyManagerWindow>();
             window.DataContext = viewModel;
-            window.Show();
+            return window.ShowDialog() ?? false;
         }
 
         public void ChangeTheme(string theme)

@@ -90,6 +90,39 @@ namespace EasyMock.UI
             }
         }
 
+        private string _searchText = string.Empty;
+        /// <summary>
+        /// Text typed into the search box above the mock tree. Filters the tree as it changes.
+        /// </summary>
+        public string SearchText
+        {
+            get => _searchText;
+            set
+            {
+                value ??= string.Empty;
+                if (_searchText != value)
+                {
+                    _searchText = value;
+                    OnPropertyChanged(nameof(SearchText));
+                    ApplySearchFilter();
+                }
+            }
+        }
+
+        private string _searchSummary = string.Empty;
+        public string SearchSummary
+        {
+            get => _searchSummary;
+            private set
+            {
+                if (_searchSummary != value)
+                {
+                    _searchSummary = value;
+                    OnPropertyChanged(nameof(SearchSummary));
+                }
+            }
+        }
+
         public event PropertyChangedEventHandler? PropertyChanged;
 
         public string LogOutput
@@ -133,7 +166,7 @@ namespace EasyMock.UI
             ClearLogCommand = new RelayCommand<object?>(_ =>
             {
                 RequestResponsePairs.Clear();
-                _logOutput.Clear();
+                lock (_logOutput) { _logOutput.Clear(); }
                 OnPropertyChanged(nameof(RequestResponsePairs));
                 OnPropertyChanged(nameof(LogOutput));
             }, _ => RequestResponsePairs.Count > 0 || _logOutput.Length > 0);
@@ -243,6 +276,49 @@ namespace EasyMock.UI
         private void SyncMockLookup()
         {
             _mockRepository.BuildRepository(RootNodes.Select(n => n.Tag as MockFileNode));
+            // The tree changed (load, add, edit, paste, remove, refresh): re-apply the search
+            // so new or edited mocks are shown or hidden consistently with the current search text.
+            ApplySearchFilter();
+        }
+
+        private void ApplySearchFilter()
+        {
+            if (RootNodes == null)
+            {
+                return;
+            }
+            var text = _searchText.Trim();
+            var isSearching = text.Length > 0;
+            int shownMocks = 0;
+
+            foreach (var fileNode in RootNodes)
+            {
+                // A file whose name matches shows all of its mocks.
+                var fileMatches = isSearching && fileNode.MatchesSearch(text);
+                var anyChildShown = false;
+                foreach (var child in fileNode.Children)
+                {
+                    var match = isSearching ? child.FindSearchMatch(text) : null;
+                    child.SearchMatch = match;
+                    var visible = !isSearching || fileMatches || match != null;
+                    child.IsVisible = visible;
+                    if (isSearching && visible)
+                    {
+                        anyChildShown = true;
+                        shownMocks++;
+                    }
+                }
+                fileNode.IsVisible = !isSearching || fileMatches || anyChildShown;
+                if (isSearching && anyChildShown)
+                {
+                    fileNode.IsExpanded = true;
+                }
+            }
+
+            SearchSummary = !isSearching
+                ? string.Empty
+                : (shownMocks == 1 ? "1 matching mock" : $"{shownMocks} matching mocks")
+                    + (shownMocks > 0 ? " · double-click one to see its matches highlighted" : string.Empty);
         }
 
         private static void DedentRequestResponse(MockNode mock)
@@ -492,12 +568,27 @@ namespace EasyMock.UI
         private void ProcessRequest(HttpListenerContext context)
         {
             DateTime timestamp = DateTime.Now;
+            // Defaults so a failure while reading or matching the request can still be reported.
+            string method = context.Request.HttpMethod;
+            string requestContent = string.Empty;
+            var serviceType = RequestClassifier.IsSoapContentType(context.Request.ContentType) ? ServiceType.SOAP : ServiceType.REST;
             using (var response = context.Response)
             {
-                (var mock, var method, var requestContent) = GetMock(context);
-                var serviceType = context.Request.ContentType == null ? ServiceType.REST : context.Request.ContentType.StartsWith("text/xml") ? ServiceType.SOAP : ServiceType.REST;
                 try
                 {
+                    requestContent = ReadRequest(context);
+                    var requestServiceType = RequestClassifier.GetServiceType(method, context.Request.ContentType);
+                    if (requestServiceType == null)
+                    {
+                        AppendOutput($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Unsupported content type '{context.Request.ContentType}' for {method} {context.Request.Url?.PathAndQuery}. " +
+                            $"Only {RequestClassifier.JsonContentType} (REST) and {RequestClassifier.SoapContentType} (SOAP) requests can be mocked.{Environment.NewLine}");
+                        SendResponseContent("", HttpStatusCode.UnsupportedMediaType, context, response);
+                        AddRequestResponsePair(null, context, serviceType, method, requestContent, DateTime.Now.Subtract(timestamp).TotalMilliseconds, statusCode: HttpStatusCode.UnsupportedMediaType);
+                        return;
+                    }
+                    serviceType = requestServiceType.Value;
+                    MockNode? mock;
+                    (mock, method) = GetMock(context, serviceType, requestContent);
                     if (mock != null)
                     {
                         SendMockResponse(mock, context, response);
@@ -511,37 +602,29 @@ namespace EasyMock.UI
                 }
                 catch (Exception e)
                 {
-                    SendResponseContent("", HttpStatusCode.InternalServerError, context, response);
+                    AppendOutput($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Error processing {context.Request.HttpMethod} {context.Request.Url?.PathAndQuery}:{Environment.NewLine}{e}{Environment.NewLine}");
+                    try
+                    {
+                        SendResponseContent("", HttpStatusCode.InternalServerError, context, response);
+                    }
+                    catch (Exception sendException)
+                    {
+                        // e.g. the mock response was partially sent before the failure, so headers can no longer be changed.
+                        AppendOutput($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Could not send the 500 response: {sendException.Message}{Environment.NewLine}");
+                    }
 
-                    // Optionally log the exception as a request/response pair
                     AddRequestResponsePair(null, context, serviceType, method, requestContent, DateTime.Now.Subtract(timestamp).TotalMilliseconds, e);
                 }
             }
         }
 
-        private (MockNode?, string, string) GetMock(HttpListenerContext context)
+        private (MockNode?, string) GetMock(HttpListenerContext context, ServiceType serviceType, string requestContent)
         {
-            MockNode? mock = null;
-            string requestContent = ReadRequest(context);
-            string method = context.Request.HttpMethod.ToString();
-            string urlLower = context.Request.Url.PathAndQuery.ToLower();
-            if (context.Request.HttpMethod.Equals("GET", StringComparison.OrdinalIgnoreCase) || context.Request.ContentType.StartsWith("application/json"))
-            {
-                // REST request
-                method = context.Request.HttpMethod.ToString();
-                mock = _mockRepository.GetMock(ServiceType.REST, urlLower, method, requestContent);
-            }
-            else if (context.Request.ContentType.StartsWith("text/xml"))
-            {
-                // SOAP request
-                method = GetSoapAction(requestContent);
-                mock = _mockRepository.GetMock(ServiceType.SOAP, urlLower, method, requestContent);
-            }
-            else
-            {
-                MessageBox.Show($"Unknown content type {context.Request.ContentType}");
-            }
-            return (mock, method, requestContent);
+            string method = serviceType == ServiceType.SOAP
+                ? RequestClassifier.GetSoapAction(requestContent)
+                : context.Request.HttpMethod;
+            string urlLower = context.Request.Url!.PathAndQuery.ToLower();
+            return (_mockRepository.GetMock(serviceType, urlLower, method, requestContent), method);
         }
 
         private string ReadRequest(HttpListenerContext context)
@@ -552,12 +635,6 @@ namespace EasyMock.UI
                 //Get the data that was sent to us
                 return FormatRequestContent(reader.ReadToEnd());
             }
-        }
-        private static string GetSoapAction(string soapEnv)
-        {
-            XNamespace soap = "http://schemas.xmlsoap.org/soap/envelope/";
-            XDocument doc = XDocument.Parse(soapEnv);
-            return doc.Descendants(soap + "Body").First().Elements().First().Name.LocalName.Replace("Request", "");
         }
         private void SendResponseContent(string content, HttpStatusCode status, HttpListenerContext context, HttpListenerResponse response)
         {
@@ -732,7 +809,9 @@ namespace EasyMock.UI
                     ResponseBody = mockNode.Response.ResponseBody.Content,
                     ResponseDelay = mockNode.Response.Delay.ToString(),
                     IsEnabled = mockNode.IsEnabled,
-                    Description = mockNode.Description
+                    Description = mockNode.Description,
+                    // Opened from a search: the editor highlights the matches and lets F3 step through them.
+                    SearchText = node.SearchMatch != null ? _searchText.Trim() : null
                 };
                 viewModel.SelectedStatusCodeOption = viewModel.StatusCodeOptions.FirstOrDefault(o => o.Code == (int)mockNode.Response.StatusCode);
                 if (_windowService.OpenMockNodeEditWindow(ref viewModel) == true)
@@ -931,11 +1010,15 @@ namespace EasyMock.UI
 
         public void AppendOutput(string message)
         {
-            _logOutput.Append(message);
+            // Called from request-processing threads as well as the UI thread.
+            lock (_logOutput)
+            {
+                _logOutput.Append(message);
+            }
             OnPropertyChanged(nameof(LogOutput));
         }
 
-        public void AddRequestResponsePair(MockNode? node, HttpListenerContext context, ServiceType serviceType, string method, string requestContent, double responseTime, Exception? ex = null)
+        public void AddRequestResponsePair(MockNode? node, HttpListenerContext context, ServiceType serviceType, string method, string requestContent, double responseTime, Exception? ex = null, HttpStatusCode? statusCode = null)
         {
             string requestBody = requestContent;
             string responseBody = node?.Response?.ResponseBody?.Content ?? string.Empty;
@@ -955,7 +1038,7 @@ namespace EasyMock.UI
             {
                 if (ex == null)
                 {
-                    pair.StatusCode = HttpStatusCode.NotFound;
+                    pair.StatusCode = statusCode ?? HttpStatusCode.NotFound;
                 }
                 else
                 {

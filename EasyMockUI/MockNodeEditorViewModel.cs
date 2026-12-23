@@ -26,6 +26,13 @@ namespace EasyMock.UI
         public string? Description { get; set; }
         public bool IsEnabled { get; set; }
 
+        /// <summary>
+        /// The tree search text when the editor was opened from a search result; the window
+        /// highlights its matches. Null otherwise.
+        /// </summary>
+        public string? SearchText { get; set; }
+        public bool HasSearchText => !string.IsNullOrWhiteSpace(SearchText);
+
         public ICommand OkCommand { get; }
 
         public MockNodeEditorViewModel()

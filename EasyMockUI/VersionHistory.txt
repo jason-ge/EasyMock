@@ -20,3 +20,5 @@ v1.2.11- Fixed the parsing exception during the app start.
 v1.2.12- Added code to display error when overwriting files failed; Make the x-request-id header to generate new GUID for each request.
 v1.2.13- Added code to display log parsing process details and display error when dev log parsing failed.
 v1.2.14- Added IsEnabled to the Mock Editor window and bind it to model.
+v1.3.0 - Add the context menu on mock request node to configure matching elements.
+v1.4.0 - Added search function; fixed querystring match bugs and "New Mock File" dialog OK button does not trigger textbox databinding bug.

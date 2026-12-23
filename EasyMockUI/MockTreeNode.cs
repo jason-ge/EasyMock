@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Net;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Xml.Linq;
 
@@ -14,6 +15,15 @@ namespace EasyMock.UI
         MockFile,
         MockItem
     }
+    /// <summary>
+    /// Search result shown under a mock in the tree: which fields matched, and an optional
+    /// one-line snippet split into the text before, the matched text itself, and the text after.
+    /// </summary>
+    public sealed record SearchMatchInfo(string Locations, string? Before, string? Match, string? After)
+    {
+        public bool HasSnippet => Match != null;
+    }
+
     public class MockTreeNode : INotifyPropertyChanged
     {
         /// <summary>
@@ -222,6 +232,159 @@ namespace EasyMock.UI
                     OnPropertyChanged(nameof(IsHovered));
                 }
             }
+        }
+
+        private bool _isVisible = true;
+        /// <summary>
+        /// Whether this node passes the current tree search filter.
+        /// </summary>
+        public bool IsVisible
+        {
+            get => _isVisible;
+            set
+            {
+                if (_isVisible != value)
+                {
+                    _isVisible = value;
+                    OnPropertyChanged(nameof(IsVisible));
+                }
+            }
+        }
+
+        private bool _isExpanded;
+        public bool IsExpanded
+        {
+            get => _isExpanded;
+            set
+            {
+                if (_isExpanded != value)
+                {
+                    _isExpanded = value;
+                    OnPropertyChanged(nameof(IsExpanded));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Case-insensitive substring search. File nodes match on file name; mock nodes match on
+        /// URL, method, description, request body and response body.
+        /// </summary>
+        public bool MatchesSearch(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return true;
+            }
+            if (Tag is MockFileNode fileNode)
+            {
+                return Contains(Path.GetFileNameWithoutExtension(fileNode.MockFile), text);
+            }
+            if (Tag is MockNode mockNode)
+            {
+                return Contains(mockNode.Url, text)
+                    || Contains(mockNode.MethodName, text)
+                    || Contains(mockNode.Description, text)
+                    || Contains(mockNode.Request?.RequestBody?.Content, text)
+                    || Contains(mockNode.Response?.ResponseBody?.Content, text);
+            }
+            return false;
+        }
+
+        private static bool Contains(string? value, string text)
+            => value != null && value.Contains(text, StringComparison.OrdinalIgnoreCase);
+
+        private SearchMatchInfo? _searchMatch;
+        /// <summary>
+        /// Where the current search text was found in this mock, shown under the node in the tree.
+        /// Null when there is no search, or this mock has no match of its own.
+        /// </summary>
+        public SearchMatchInfo? SearchMatch
+        {
+            get => _searchMatch;
+            set
+            {
+                if (_searchMatch != value)
+                {
+                    _searchMatch = value;
+                    OnPropertyChanged(nameof(SearchMatch));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Finds which fields of this mock contain <paramref name="text"/> and how often, plus a
+        /// snippet around the first match in a field that isn't already visible in the tree header.
+        /// Returns null if nothing matches.
+        /// </summary>
+        public SearchMatchInfo? FindSearchMatch(string text)
+        {
+            if (string.IsNullOrEmpty(text) || Tag is not MockNode mockNode)
+            {
+                return null;
+            }
+            var fields = new (string Label, string? Value, bool ShownInHeader)[]
+            {
+                ("URL", mockNode.Url, true),
+                ("Method", mockNode.MethodName, true),
+                ("Description", mockNode.Description, false),
+                ("Request body", mockNode.Request?.RequestBody?.Content, false),
+                ("Response body", mockNode.Response?.ResponseBody?.Content, false),
+            };
+
+            var locations = new List<string>();
+            SearchMatchInfo? snippet = null;
+            foreach (var (label, value, shownInHeader) in fields)
+            {
+                var count = CountOccurrences(value, text, out var firstIndex);
+                if (count == 0)
+                {
+                    continue;
+                }
+                locations.Add(count == 1 ? label : $"{label} ×{count}");
+                if (snippet == null && !shownInHeader)
+                {
+                    snippet = MakeSnippet(value!, firstIndex, text.Length);
+                }
+            }
+            if (locations.Count == 0)
+            {
+                return null;
+            }
+            var summary = "Found in " + string.Join(", ", locations);
+            return snippet == null
+                ? new SearchMatchInfo(summary, null, null, null)
+                : snippet with { Locations = summary };
+        }
+
+        private static int CountOccurrences(string? value, string text, out int firstIndex)
+        {
+            firstIndex = -1;
+            if (string.IsNullOrEmpty(value))
+            {
+                return 0;
+            }
+            int count = 0, index = 0;
+            while ((index = value.IndexOf(text, index, StringComparison.OrdinalIgnoreCase)) >= 0)
+            {
+                if (count == 0)
+                {
+                    firstIndex = index;
+                }
+                count++;
+                index += text.Length;
+            }
+            return count;
+        }
+
+        private static SearchMatchInfo MakeSnippet(string value, int index, int length, int context = 30)
+        {
+            var start = Math.Max(0, index - context);
+            var end = Math.Min(value.Length, index + length + context);
+            static string OneLine(string s) => Regex.Replace(s, @"\s+", " ");
+            var before = (start > 0 ? "…" : "") + OneLine(value[start..index]).TrimStart();
+            var match = value.Substring(index, length);
+            var after = OneLine(value[(index + length)..end]).TrimEnd() + (end < value.Length ? "…" : "");
+            return new SearchMatchInfo(string.Empty, before, match, after);
         }
 
         private bool _isDescendant;

@@ -24,11 +24,9 @@ namespace EasyMockLib.MatchingPolicies
                     {
                         var element1 = FindNode(xRequestContent, elementName);
                         var element2 = FindNode(xMockRequest, elementName);
-                        if (element1 == null || element2 == null)
-                        {
-                            match = false; break;
-                        }
-                        else if (!XNode.DeepEquals(element1, element2))
+                        // Same rule as JsonMockMatch: an element missing from both requests counts as equal,
+                        // an element missing from only one of them does not (XNode.DeepEquals(null, null) is true).
+                        if (!XNode.DeepEquals(element1, element2))
                         {
                             match = false; break;
                         }

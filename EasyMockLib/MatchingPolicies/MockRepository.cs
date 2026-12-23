@@ -32,11 +32,46 @@ namespace EasyMockLib.MatchingPolicies
             var urlLowerPath = urlLower.IndexOf('?') > -1 ? urlLower.Substring(0, urlLower.IndexOf("?")) : urlLower;
             lock (_staticMockNodeLookup)
             {
-                if (_staticMockNodeLookup.ContainsKey(urlLowerPath))
+                if (_staticMockNodeLookup.TryGetValue(urlLowerPath, out var staticMocks)
+                    && AnyMatchByMethodAndQuery(staticMocks, method, urlLower))
                 {
-                    if (_staticMockNodeLookup[urlLowerPath].Any(m => m.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase)))
+                    return true;
+                }
+            }
+            lock (_dynamicMockNodeLookup)
+            {
+                foreach (var dynamicUrl in _dynamicMockNodeLookup.Keys)
+                {
+                    if (IsDynamicUrlMatch(dynamicUrl, urlLowerPath)
+                        && AnyMatchByMethodAndQuery(_dynamicMockNodeLookup[dynamicUrl], method, urlLower))
                     {
                         return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static bool AnyMatchByMethodAndQuery(IEnumerable<MockNode> mocks, string method, string url)
+        {
+            var mocksWithMethod = mocks.Where(m => m.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase));
+            return QueryStringMatcher.FilterByQuery(mocksWithMethod, url).Length > 0;
+        }
+
+        public MockNode? GetMock(ServiceType serviceType, string url, string method, string requestContent)
+        {
+            var elementsToMatch = GetElementsToMatch(serviceType == ServiceType.REST ? _jsonMatchConfig : _xmlMatchConfig, url, method);
+            var urlLower = url.ToLower();
+            var urlLowerPath = urlLower.IndexOf('?') > -1 ? urlLower.Substring(0, urlLower.IndexOf("?")) : urlLower;
+            // Try the exact path first, then every wildcard path, until one has a mock whose query matches.
+            lock (_staticMockNodeLookup)
+            {
+                if (_staticMockNodeLookup.TryGetValue(urlLowerPath, out var staticMocks))
+                {
+                    var mock = MatchMock(serviceType, staticMocks, method, urlLower, requestContent, elementsToMatch);
+                    if (mock != null)
+                    {
+                        return mock;
                     }
                 }
             }
@@ -46,66 +81,24 @@ namespace EasyMockLib.MatchingPolicies
                 {
                     if (IsDynamicUrlMatch(dynamicUrl, urlLowerPath))
                     {
-                        if (_dynamicMockNodeLookup[dynamicUrl].Any(m => m.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase)))
+                        var mock = MatchMock(serviceType, _dynamicMockNodeLookup[dynamicUrl], method, urlLower, requestContent, elementsToMatch);
+                        if (mock != null)
                         {
-                            return true;
-                        }
-                    }
-                }
-            }
-            return false;
-        }
-
-        public MockNode? GetMock(ServiceType serviceType, string url, string method, string requestContent)
-        {
-            var elementsToMatch = GetElementsToMatch(serviceType == ServiceType.REST ? _jsonMatchConfig : _xmlMatchConfig, url, method);
-            var urlLower = url.ToLower();
-            var urlLowerPath = urlLower.IndexOf('?') > -1 ? urlLower.Substring(0, urlLower.IndexOf("?")) : urlLower;
-            bool foundInStaticLookup = false;
-            lock (_staticMockNodeLookup)
-            {
-                if (_staticMockNodeLookup.ContainsKey(urlLowerPath))
-                {
-                    foundInStaticLookup = true;
-                    var mocks = _staticMockNodeLookup[urlLowerPath]
-                        .Where(m => m.ServiceType == serviceType && m.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase) && m.IsEnabled);
-                    {
-                        if (serviceType == ServiceType.REST)
-                        {
-                            return _jsonMatch.MatchMock(requestContent, urlLower, mocks, elementsToMatch);
-                        }
-                        else
-                        {
-                            return _xmlMatch.MatchMock(requestContent, urlLower, mocks, elementsToMatch);
-                        }
-                    }
-                }
-            }
-            if (!foundInStaticLookup)
-            {
-                lock (_dynamicMockNodeLookup)
-                {
-                    foreach (var dynamicUrl in _dynamicMockNodeLookup.Keys)
-                    {
-                        if (IsDynamicUrlMatch(dynamicUrl, urlLowerPath))
-                        {
-                            var mocks = _dynamicMockNodeLookup[dynamicUrl]
-                                .Where(m => m.ServiceType == serviceType && m.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase) && m.IsEnabled);
-                            {
-                                if (serviceType == ServiceType.REST)
-                                {
-                                    return _jsonMatch.MatchMock(requestContent, urlLower, mocks, elementsToMatch);
-                                }
-                                else
-                                {
-                                    return _xmlMatch.MatchMock(requestContent, urlLower, mocks, elementsToMatch);
-                                }
-                            }
+                            return mock;
                         }
                     }
                 }
             }
             return null;
+        }
+
+        private MockNode? MatchMock(ServiceType serviceType, IEnumerable<MockNode> candidates, string method, string urlLower, string requestContent, List<string>? elementsToMatch)
+        {
+            var mocks = candidates
+                .Where(m => m.ServiceType == serviceType && m.MethodName.Equals(method, StringComparison.OrdinalIgnoreCase) && m.IsEnabled);
+            return serviceType == ServiceType.REST
+                ? _jsonMatch.MatchMock(requestContent, urlLower, mocks, elementsToMatch)
+                : _xmlMatch.MatchMock(requestContent, urlLower, mocks, elementsToMatch);
         }
 
         #region Private methods

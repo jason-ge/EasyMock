@@ -5,7 +5,7 @@
         xmlns:mah="http://metro.mahapps.com/winfx/xaml/controls"
         xmlns:local="clr-namespace:EasyMock.UI" xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         Name="MainWindowUI"
-        Title="Easy Mock v1.2.14" Height="800" Width="1200">
+        Title="Easy Mock v1.4.0" Height="800" Width="1200">
     <i:Interaction.Triggers>
         <i:EventTrigger EventName="Closing">
             <i:InvokeCommandAction Command="{Binding WindowCloseCommand}" PassEventArgsToCommand="True" />
@@ -86,6 +86,26 @@
         </ToolBar>
 
         <Border Grid.Row="1" Grid.Column="0" Margin="2" BorderBrush="#CCC" BorderThickness="1" CornerRadius="4">
+          <DockPanel>
+            <!-- Search box: filters the tree by URL, method, description and request/response body -->
+            <StackPanel DockPanel.Dock="Top" Margin="2">
+                <TextBox x:Name="searchBox"
+                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged, Delay=300}"
+                         mah:TextBoxHelper.Watermark="Search mocks (URL, method, description, body)"
+                         mah:TextBoxHelper.ClearTextButton="True"
+                         ToolTip="Case-insensitive. Matches the URL, method, description, request body and response body of each mock, or the mock file name." />
+                <TextBlock Text="{Binding SearchSummary}" Margin="4,2,0,0" FontStyle="Italic">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <Trigger Property="Text" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </StackPanel>
             <!-- TreeView Sidebar -->
             <TreeView x:Name="treeView" ItemsSource="{Binding RootNodes}">
                 <i:Interaction.Triggers>
@@ -106,14 +126,30 @@
                         </TextBlock>
                         <HierarchicalDataTemplate.ItemTemplate>
                             <DataTemplate>
-                                <TextBlock Text="{Binding Header}" FontStyle="Italic" ToolTip="{Binding ToolTip}">
+                                <StackPanel ToolTip="{Binding ToolTip}">
                                 <i:Interaction.Triggers>
                                     <i:EventTrigger EventName="PreviewMouseRightButtonDown">
-                                        <i:InvokeCommandAction Command="{Binding DataContext.TreeNodeRightClickCommand, RelativeSource={RelativeSource AncestorType=Window}}" 
+                                        <i:InvokeCommandAction Command="{Binding DataContext.TreeNodeRightClickCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                        CommandParameter="{Binding}" />
                                     </i:EventTrigger>
                                 </i:Interaction.Triggers>
-                                </TextBlock>
+                                    <TextBlock Text="{Binding Header}" FontStyle="Italic"/>
+                                    <!-- Search result: which fields matched, and a snippet with the match highlighted -->
+                                    <StackPanel Margin="12,0,0,2">
+                                        <StackPanel.Style>
+                                            <Style TargetType="StackPanel">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding SearchMatch}" Value="{x:Null}">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </StackPanel.Style>
+                                        <TextBlock Text="{Binding SearchMatch.Locations, Mode=OneWay}" FontSize="11" Opacity="0.75"/>
+                                        <TextBlock FontSize="11" Opacity="0.85"
+                                                   Visibility="{Binding SearchMatch.HasSnippet, Mode=OneWay, Converter={StaticResource BoolToVis}}"><Run Text="{Binding SearchMatch.Before, Mode=OneWay}"/><Run Text="{Binding SearchMatch.Match, Mode=OneWay}" FontWeight="Bold" Background="Gold" Foreground="Black"/><Run Text="{Binding SearchMatch.After, Mode=OneWay}"/></TextBlock>
+                                    </StackPanel>
+                                </StackPanel>
                             </DataTemplate>
                         </HierarchicalDataTemplate.ItemTemplate>
                     </HierarchicalDataTemplate>
@@ -126,6 +162,8 @@
                         <Setter Property="FontWeight" Value="Normal"/>
                         <Setter Property="ContextMenu" Value="{StaticResource TreeViewItemContextMenu}"/>
                         <Setter Property="IsSelected" Value="{Binding IsSelected}"/>
+                        <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
+                        <Setter Property="Visibility" Value="{Binding IsVisible, Converter={StaticResource BoolToVis}}"/>
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding IsEnabled}" Value="false">
                                 <Setter Property="Foreground" Value="{DynamicResource MahApps.Brushes.Control.DisabledForeground}"/>
@@ -150,6 +188,7 @@
                     </Style>
                 </TreeView.ItemContainerStyle>
             </TreeView>
+          </DockPanel>
         </Border>
         <GridSplitter Grid.Row="0" 
                       Grid.Column="1"
